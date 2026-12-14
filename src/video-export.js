@@ -80,9 +80,15 @@ export function initVideoExport( { getAudioContext, getAudioElement, getAnalyzer
 		context.fillStyle = '#080808';
 		context.fillRect( 0, 0, canvas.width, canvas.height );
 		if ( background && background.readyState >= 2 ) {
-			const scale = Math.max( canvas.width / background.videoWidth, canvas.height / background.videoHeight );
-			const width = background.videoWidth * scale, height = background.videoHeight * scale;
-			context.drawImage( background, ( canvas.width - width ) / 2, ( canvas.height - height ) / 2, width, height );
+			try {
+				const videoUrl = new URL( background.currentSrc || background.src, location.href );
+				if ( videoUrl.origin === location.origin || videoUrl.protocol === 'blob:' ) {
+					const scale = Math.max( canvas.width / background.videoWidth, canvas.height / background.videoHeight );
+					const width = background.videoWidth * scale, height = background.videoHeight * scale;
+					context.drawImage( background, ( canvas.width - width ) / 2, ( canvas.height - height ) / 2, width, height );
+				}
+			}
+			catch( error ) { /* Skip backgrounds that cannot be safely composited. */ }
 		}
 		if ( analyzer )
 			context.drawImage( analyzer, 0, 0, canvas.width, canvas.height );
@@ -98,6 +104,10 @@ export function initVideoExport( { getAudioContext, getAudioElement, getAnalyzer
 		const analyzer = getAnalyzerCanvas();
 		const overlay = getOverlayCanvas();
 
+		if ( getIsMicInput && getIsMicInput() ) {
+			status.textContent = 'Switch back to the player source before exporting a song.';
+			return;
+		}
 		if ( ! audioElement || ! audioElement.src || ! Number.isFinite( audioElement.duration ) ) {
 			status.textContent = 'Load a track in the player before exporting.';
 			return;
@@ -128,9 +138,10 @@ export function initVideoExport( { getAudioContext, getAudioElement, getAnalyzer
 		canvas.width = width;
 		canvas.height = height;
 		const context = canvas.getContext( '2d' );
-		const canvasStream = canvas.captureStream( fps );
+		let canvasStream;
 
 		try {
+			canvasStream = canvas.captureStream( fps );
 			await audioContext.resume();
 			const mediaStream = captureAudio.call( audioElement );
 			const audioTracks = mediaStream.getAudioTracks();
