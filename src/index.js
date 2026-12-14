@@ -5268,7 +5268,8 @@ function updateRangeValue( el ) {
 		getAudioElement: () => audioElement[ currAudio ],
 		getAnalyzerCanvas: () => elAnalyzer.querySelector( 'canvas' ),
 		getOverlayCanvas: () => $( '#osd' ),
-		getBackgroundVideo: () => $( '#video' )
+		getBackgroundVideo: () => $( '#video' ),
+		getIsMicInput: () => elSource.checked
 	});
 
 	setRangeAtts( elSongProgress, 0, 1, .001 );
