@@ -365,8 +365,13 @@ a.button:visited {
 }
 
 .function-buttons {
-	grid-template-columns: repeat( 4, 100px ) !important; /* `auto-fit` doesn't seem to work with justify ?? */
+	grid-template-columns: repeat( 5, 100px ) !important; /* `auto-fit` doesn't seem to work with justify ?? */
 	justify-self: end;
+}
+
+#btn_export.recording > a {
+	color: #e8463a;
+	font-weight: 600;
 }
 
 .panel-selection {

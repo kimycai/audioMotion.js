@@ -4467,6 +4467,9 @@ function setUIEventListeners() {
 	// toggle Fullscreen
 	$('#btn_fullscreen').addEventListener( 'click', fullscreen );
 
+	// toggle spectrum video export
+	$('#btn_export').addEventListener( 'click', toggleVideoExport );
+
 	// Picture-In-Picture functionality
 
 	let canvasTrack, pipWindow;
@@ -4803,10 +4806,424 @@ function toggleMute( mute ) {
 	else
 		mute = elMute.checked;
 
+	// disconnect only the speakers, so an active video export can keep recording the audio
 	if ( mute )
-		audioMotion.disconnectOutput();
+		audioMotion.disconnectOutput( audioMotion.audioCtx.destination );
 	else
 		audioMotion.connectOutput();
+}
+
+/**
+ * Spectrum video export - composites the analyzer area (background, spectrum and OSD)
+ * and records it together with the analyzer audio output.
+ */
+
+const EXPORT_MIME_TYPES = [
+	'video/webm;codecs=vp9,opus',
+	'video/webm;codecs=vp8,opus',
+	'video/webm',
+	'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+	'video/mp4'
+];
+
+let exportRecorder, exportCanvas, exportCtx, exportRaf, exportStream,
+	exportAudioDest, exportChunks = [], exportBgSrc = '', exportBgImage = null;
+
+// return the first video container supported by MediaRecorder, or null
+function getExportMimeType() {
+	if ( ! window.MediaRecorder )
+		return null;
+	for ( const type of EXPORT_MIME_TYPES ) {
+		try {
+			if ( MediaRecorder.isTypeSupported( type ) )
+				return type;
+		}
+		catch ( e ) {}
+	}
+	return null;
+}
+
+// download a Blob with the given file name
+function downloadBlob( blob, filename ) {
+	const url = URL.createObjectURL( blob );
+	const anchor = document.createElement('a');
+	anchor.href = url;
+	anchor.download = filename;
+	document.body.appendChild( anchor );
+	anchor.click();
+	anchor.remove();
+	setTimeout( () => URL.revokeObjectURL( url ), 10000 );
+}
+
+// build a safe file name for the exported video
+function getExportFileName( extension ) {
+	const { artist, title, filename } = audioElement[ currAudio ].dataset;
+	const base = [ artist, title ].filter( Boolean ).join( ' - ' ) || ( filename || 'audioMotion' ).replace( /\.[^.]+$/, '' );
+	return `${ base.replace( /[\\/:*?"<>|]+/g, '_' ).trim() || 'audioMotion' } - spectrum.${ extension }`;
+}
+
+// draw an image or video inside a rectangle, respecting object-fit
+function drawImageFit( ctx, source, x, y, width, height, fit, srcWidth, srcHeight ) {
+	srcWidth  = srcWidth  || source.width  || source.videoWidth;
+	srcHeight = srcHeight || source.height || source.videoHeight;
+
+	if ( ! srcWidth || ! srcHeight )
+		return;
+
+	let dx = x, dy = y, dw = width, dh = height;
+
+	if ( fit == 'cover' || fit == 'contain' ) {
+		const scale = fit == 'cover' ? Math.max( width / srcWidth, height / srcHeight ) : Math.min( width / srcWidth, height / srcHeight );
+		dw = srcWidth * scale;
+		dh = srcHeight * scale;
+		dx = x + ( width - dw ) / 2;
+		dy = y + ( height - dh ) / 2;
+	}
+
+	ctx.drawImage( source, dx, dy, dw, dh );
+}
+
+// draw the container background image using the current background-size and repeat settings
+function drawExportBackgroundImage( ctx, image, canvasWidth, canvasHeight ) {
+	const size = elContainer.style.backgroundSize || getComputedStyle( elContainer ).backgroundSize || 'auto 100%';
+
+	let width, height;
+
+	if ( size == 'cover' || size == 'contain' ) {
+		const scale = size == 'cover' ? Math.max( canvasWidth / image.width, canvasHeight / image.height ) : Math.min( canvasWidth / image.width, canvasHeight / image.height );
+		width  = image.width * scale;
+		height = image.height * scale;
+	}
+	else {
+		const parts = size.split( /\s+/ ),
+			  parseSize = ( value, base ) => {
+				if ( ! value || value == 'auto' )
+					return null;
+				const parsed = value.endsWith('%') ? base * parseFloat( value ) / 100 : parseFloat( value );
+				return Number.isFinite( parsed ) ? parsed : null;
+			  };
+
+		let w = parseSize( parts[0], canvasWidth ),
+			h = parts.length > 1 ? parseSize( parts[1], canvasHeight ) : null;
+
+		if ( w && ! h )
+			width = w, height = image.height * w / image.width;
+		else if ( h && ! w )
+			width = image.width * h / image.height, height = h;
+		else if ( w && h )
+			width = w, height = h;
+		else
+			width = image.width, height = image.height;
+	}
+
+	const y = ( canvasHeight - height ) / 2;
+
+	if ( elContainer.classList.contains('repeat') ) {
+		let x = ( canvasWidth - width ) / 2 % width;
+		if ( x > 0 )
+			x -= width;
+		for ( ; x < canvasWidth; x += width )
+			ctx.drawImage( image, x, y, width, height );
+	}
+	else
+		ctx.drawImage( image, ( canvasWidth - width ) / 2, y, width, height );
+}
+
+// draw the CSS background (color, image and dim layer)
+function drawExportBackground( ctx, canvasWidth, canvasHeight ) {
+	ctx.fillStyle = '#000';
+	ctx.fillRect( 0, 0, canvasWidth, canvasHeight );
+
+	const backgroundImage = getComputedStyle( elContainer ).backgroundImage,
+		  match           = backgroundImage.match( /^url\((['"]?)(.*?)\1\)$/ ),
+		  src             = match ? match[2] : '';
+
+	if ( src != exportBgSrc ) {
+		exportBgSrc = src;
+		exportBgImage = null;
+
+		if ( src ) {
+			const image = new Image();
+			if ( /^https?:/i.test( src ) )
+				image.crossOrigin = 'anonymous';
+			image.onload = () => {
+				if ( exportBgSrc == src )
+					exportBgImage = image;
+			};
+			image.onerror = () => {
+				if ( exportBgSrc == src )
+					consoleLog( 'Could not load background image for video export', true );
+			};
+			image.src = src;
+		}
+	}
+
+	if ( exportBgImage )
+		drawExportBackgroundImage( ctx, exportBgImage, canvasWidth, canvasHeight );
+}
+
+// draw a visible media element (background video or current video track)
+function drawExportMedia( ctx, media, containerRect, canvasWidth, canvasHeight ) {
+	const style = getComputedStyle( media );
+
+	if ( style.display == 'none' || style.visibility == 'hidden' || ! media.videoWidth || media.readyState < 2 )
+		return;
+
+	const rect   = media.getBoundingClientRect(),
+		  x      = ( rect.left - containerRect.left ) / containerRect.width * canvasWidth,
+		  y      = ( rect.top - containerRect.top ) / containerRect.height * canvasHeight,
+		  width  = rect.width / containerRect.width * canvasWidth,
+		  height = rect.height / containerRect.height * canvasHeight;
+
+	if ( ! width || ! height )
+		return;
+
+	ctx.save();
+	ctx.beginPath();
+	ctx.rect( x, y, width, height );
+	ctx.clip();
+	drawImageFit( ctx, media, x, y, width, height, style.objectFit || 'cover', media.videoWidth, media.videoHeight );
+	ctx.restore();
+}
+
+// draw the darkening layer used over background images and videos
+function drawExportDim( ctx, canvasWidth, canvasHeight ) {
+	const style = getComputedStyle( elDim );
+
+	if ( style.display == 'none' )
+		return;
+
+	const color = style.backgroundColor;
+	if ( color && color != 'rgba(0, 0, 0, 0)' && color != 'transparent' ) {
+		ctx.fillStyle = color;
+		ctx.fillRect( 0, 0, canvasWidth, canvasHeight );
+	}
+}
+
+// draw the analyzer canvas in its current on-screen position and size
+function drawExportAnalyzer( ctx, containerRect, canvasWidth, canvasHeight ) {
+	if ( getComputedStyle( elAnalyzer ).display == 'none' )
+		return;
+
+	const rect = elAnalyzer.getBoundingClientRect();
+	if ( ! rect.width || ! rect.height )
+		return;
+
+	ctx.drawImage(
+		audioMotion.canvas,
+		( rect.left - containerRect.left ) / containerRect.width * canvasWidth,
+		( rect.top - containerRect.top ) / containerRect.height * canvasHeight,
+		rect.width / containerRect.width * canvasWidth,
+		rect.height / containerRect.height * canvasHeight
+	);
+}
+
+// composite one export frame
+function drawExportFrame() {
+	const containerRect = elContainer.getBoundingClientRect();
+	if ( ! containerRect.width || ! containerRect.height )
+		return;
+
+	const width  = exportCanvas.width,
+		  height = exportCanvas.height;
+
+	drawExportBackground( exportCtx, width, height );
+	drawExportMedia( exportCtx, elVideo, containerRect, width, height );
+	for ( const media of audioElement )
+		drawExportMedia( exportCtx, media, containerRect, width, height );
+	drawExportDim( exportCtx, width, height );
+	drawExportAnalyzer( exportCtx, containerRect, width, height );
+
+	if ( elOSD.width && elOSD.height )
+		exportCtx.drawImage( elOSD, 0, 0, width, height );
+}
+
+function renderExportFrame() {
+	try {
+		drawExportFrame();
+	}
+	catch ( err ) {
+		consoleLog( `Video export stopped - ${ err }`, true );
+		stopVideoExport();
+		return;
+	}
+
+	exportRaf = requestAnimationFrame( renderExportFrame );
+}
+
+function setExportButtonState( recording ) {
+	const button = $('#btn_export');
+	if ( ! button )
+		return;
+	button.classList.toggle( 'recording', recording );
+	button.querySelector('a').innerText = recording ? 'Stop' : 'Export';
+}
+
+function cleanupVideoExport() {
+	if ( exportRaf ) {
+		cancelAnimationFrame( exportRaf );
+		exportRaf = 0;
+	}
+
+	if ( exportStream ) {
+		exportStream.getTracks().forEach( track => track.stop() );
+		exportStream = null;
+	}
+
+	if ( exportAudioDest ) {
+		try {
+			audioMotion.disconnectOutput( exportAudioDest );
+		}
+		catch ( e ) {}
+		exportAudioDest = null;
+	}
+
+	exportRecorder = null;
+	exportCanvas = exportCtx = null;
+	exportChunks = [];
+	exportBgSrc = '';
+	exportBgImage = null;
+	setExportButtonState( false );
+}
+
+function startVideoExport() {
+	if ( exportRecorder )
+		return;
+
+	if ( ! window.MediaRecorder || ! HTMLCanvasElement.prototype.captureStream ) {
+		consoleLog( 'Video export is not supported by this browser', true );
+		notie.alert({ text: 'Video export is not supported by this browser', time: 5 });
+		return;
+	}
+
+	const mimeType = getExportMimeType();
+	if ( ! mimeType ) {
+		consoleLog( 'No supported video format found for export', true );
+		notie.alert({ text: 'No supported video format found', time: 5 });
+		return;
+	}
+
+	const scale  = Math.min( Math.max( window.devicePixelRatio || 1, 1 ), 2 ),
+		  width  = Math.round( elContainer.clientWidth * scale ),
+		  height = Math.round( elContainer.clientHeight * scale );
+
+	if ( ! width || ! height ) {
+		notie.alert({ text: 'Analyzer area is not visible', time: 5 });
+		return;
+	}
+
+	exportCanvas = document.createElement('canvas');
+	exportCanvas.width = width;
+	exportCanvas.height = height;
+	exportCtx = exportCanvas.getContext('2d');
+
+	exportChunks = [];
+	exportBgSrc = '';
+	exportBgImage = null;
+
+	if ( audioMotion.audioCtx.state == 'suspended' )
+		audioMotion.audioCtx.resume().catch( () => {} );
+
+	try {
+		exportAudioDest = audioMotion.audioCtx.createMediaStreamDestination();
+		audioMotion.connectOutput( exportAudioDest );
+	}
+	catch ( err ) {
+		consoleLog( `Could not capture audio for video export - ${ err }`, true );
+		notie.alert({ text: 'Could not capture audio for export', time: 5 });
+		exportAudioDest = null;
+		exportCanvas = exportCtx = null;
+		return;
+	}
+
+	try {
+		drawExportFrame();
+	}
+	catch ( err ) {
+		consoleLog( `Could not draw video export frame - ${ err }`, true );
+		notie.alert({ text: 'Could not draw the export frame', time: 5 });
+		cleanupVideoExport();
+		return;
+	}
+
+	const fps     = Math.min( +audioMotion.maxFPS || 60, 60 ),
+		  bitrate = Math.min( 16000000, Math.max( 4000000, Math.round( width * height * fps * .06 ) ) );
+
+	try {
+		const canvasStream = exportCanvas.captureStream( fps );
+		exportStream = new MediaStream( [ ...canvasStream.getVideoTracks(), ...exportAudioDest.stream.getAudioTracks() ] );
+		exportRecorder = new MediaRecorder( exportStream, {
+			mimeType,
+			videoBitsPerSecond: bitrate,
+			audioBitsPerSecond: 128000
+		});
+	}
+	catch ( err ) {
+		consoleLog( `Could not start video export - ${ err }`, true );
+		notie.alert({ text: 'Could not start video export', time: 5 });
+		cleanupVideoExport();
+		return;
+	}
+
+	exportRecorder.ondataavailable = event => {
+		if ( event.data && event.data.size )
+			exportChunks.push( event.data );
+	};
+
+	exportRecorder.onerror = event => {
+		consoleLog( `Video export error - ${ event.error || 'unknown error' }`, true );
+		stopVideoExport();
+	};
+
+	exportRecorder.onstop = () => {
+		const blob = new Blob( exportChunks, { type: mimeType } );
+
+		if ( blob.size ) {
+			const extension = mimeType.includes('mp4') ? 'mp4' : 'webm';
+			downloadBlob( blob, getExportFileName( extension ) );
+			consoleLog( `Video export saved (${ ( blob.size / 1048576 ).toFixed(1) } MB)` );
+			notie.alert({ text: 'Video export saved', time: 5 });
+		}
+
+		cleanupVideoExport();
+	};
+
+	try {
+		exportRecorder.start( 1000 );
+	}
+	catch ( err ) {
+		consoleLog( `Could not start video export - ${ err }`, true );
+		cleanupVideoExport();
+		return;
+	}
+
+	exportRaf = requestAnimationFrame( renderExportFrame );
+	setExportButtonState( true );
+
+	if ( getComputedStyle( elWarp ).display != 'none' )
+		notie.alert({ text: '3D background effects are not included in canvas export', time: 5 });
+
+	if ( ! elSource.checked && ! isPlaying() )
+		notie.alert({ text: 'Playback is paused - the exported video will be static', time: 5 });
+
+	consoleLog( 'Video export started - keep this tab visible while recording' );
+}
+
+function stopVideoExport() {
+	if ( ! exportRecorder )
+		return;
+
+	if ( exportRecorder.state != 'inactive' )
+		exportRecorder.stop();
+	else
+		cleanupVideoExport();
+}
+
+function toggleVideoExport() {
+	if ( exportRecorder )
+		stopVideoExport();
+	else
+		startVideoExport();
 }
 
 /**
