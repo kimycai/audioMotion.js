@@ -30,6 +30,7 @@
  */
 
 import AudioMotionAnalyzer from 'audiomotion-analyzer';
+import { initVideoExport } from './video-export.js';
 import packageJson from '../package.json';
 import * as fileExplorer from './file-explorer.js';
 import * as mm from 'music-metadata-browser';
@@ -5260,6 +5261,16 @@ function updateRangeValue( el ) {
 		else
 			audioMotion.connectInput( audioElement[ i ] );
 	}
+
+	// Initialize automatic spectrum video export after both player elements are connected.
+	initVideoExport({
+		getAudioContext: () => audioCtx,
+		getAudioElement: () => audioElement[ currAudio ],
+		getAnalyzerCanvas: () => elAnalyzer.querySelector( 'canvas' ),
+		getOverlayCanvas: () => $( '#osd' ),
+		getBackgroundVideo: () => $( '#video' ),
+		getIsMicInput: () => elSource.checked
+	});
 
 	setRangeAtts( elSongProgress, 0, 1, .001 );
 	elSongProgress.value = 0;

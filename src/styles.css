@@ -1830,3 +1830,17 @@ button.grad-add-stop:hover {
 		text-align: right;
 	}
 }
+
+
+/* Automatic spectrum video export dialog */
+.video-export-panel { align-items:center; background:rgba(0,0,0,.72); display:none; inset:0; justify-content:center; padding:20px; position:fixed; z-index:10000; }
+.video-export-panel.visible { display:flex; }
+.video-export-dialog { background:#f4f4f4; border:1px solid #888; border-radius:8px; box-shadow:0 8px 36px #0009; color:#222; max-width:440px; padding:24px; position:relative; width:100%; }
+.video-export-dialog h2 { font-size:1.35em; margin:0 32px 12px 0; }
+.video-export-dialog p { line-height:1.4; }
+.video-export-dialog label { display:block; margin:14px 0; }
+.video-export-dialog select { display:block; margin-top:6px; padding:6px; width:100%; }
+.video-export-close { position:absolute; right:12px; top:10px; }
+.video-export-actions { display:flex; gap:10px; justify-content:flex-end; }
+.video-export-actions button { padding:8px 14px; }
+.video-export-status { min-height:1.4em; }
