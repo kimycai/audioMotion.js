@@ -3,7 +3,7 @@
  * Captures the live analyzer and OSD canvases plus the existing Web Audio signal.
  * The first version records in real time and exports WebM where supported.
  */
-export function initVideoExport( { getAudioContext, getAudioNode, getAudioElement, getAnalyzerCanvas, getOverlayCanvas } ) {
+export function initVideoExport( { getAudioContext, getAudioNode, getAudioElement, getAnalyzerCanvas, getOverlayCanvas, getBackgroundVideo } ) {
 	const trigger = document.querySelector( '#btn_video_export' );
 	if ( ! trigger )
 		return;
@@ -78,14 +78,19 @@ export function initVideoExport( { getAudioContext, getAudioNode, getAudioElemen
 		recorder.stop();
 	}
 
-	function drawFrame( context, canvas, analyzer, overlay ) {
+	function drawFrame( context, canvas, analyzer, overlay, background ) {
 		context.fillStyle = '#080808';
 		context.fillRect( 0, 0, canvas.width, canvas.height );
+		if ( background && background.readyState >= 2 ) {
+			const scale = Math.max( canvas.width / background.videoWidth, canvas.height / background.videoHeight );
+			const width = background.videoWidth * scale, height = background.videoHeight * scale;
+			context.drawImage( background, ( canvas.width - width ) / 2, ( canvas.height - height ) / 2, width, height );
+		}
 		if ( analyzer )
 			context.drawImage( analyzer, 0, 0, canvas.width, canvas.height );
 		if ( overlay )
 			context.drawImage( overlay, 0, 0, canvas.width, canvas.height );
-		animationFrame = requestAnimationFrame( () => drawFrame( context, canvas, analyzer, overlay ) );
+		animationFrame = requestAnimationFrame( () => drawFrame( context, canvas, analyzer, overlay, background ) );
 	}
 
 	async function startRecording() {
@@ -164,7 +169,7 @@ export function initVideoExport( { getAudioContext, getAudioNode, getAudioElemen
 				status.textContent = 'Export complete. Your WebM download has started.';
 			}, { once: true } );
 
-			drawFrame( context, canvas, analyzer, overlay );
+			drawFrame( context, canvas, analyzer, overlay, getBackgroundVideo() );
 			recorder.start( 1000 );
 			startButton.disabled = true;
 			cancelButton.disabled = false;
