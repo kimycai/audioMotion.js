@@ -233,6 +233,12 @@ const SUBS_BG_NONE      = 'none',
 	  SUBS_POS_CENTER   = 'center',
 	  SUBS_POS_TOP      = 'top';
 
+// Spectrum video export options
+const EXPORT_RES_NATIVE    = 'native',
+	  EXPORT_STOP_OFF      = '0',
+	  EXPORT_STOP_TRACK    = 'track',
+	  EXPORT_STOP_DURATION = 'duration';
+
 // Update banner settings
 const UPDATE_BANNER_TIMEOUT = 10000,  // time visible (milliseconds)
 	  UPDATE_SHOW_CSS_CLASS = 'show'; // active CSS class
@@ -267,6 +273,11 @@ const elAlphaBars     = $('#alpha_bars'),
 	  elDebug         = $('#debug'),
 	  elDim           = $('#bg_dim'),			// background image/video darkening layer
 	  elEndTimeout    = $('#end_timeout'),
+	  elExportAutoStop= $('#export_autostop'),
+	  elExportBitrate = $('#export_bitrate'),
+	  elExportDuration= $('#export_duration'),
+	  elExportFps     = $('#export_fps'),
+	  elExportRes     = $('#export_res'),
 	  elFFTsize       = $('#fft_size'),
 	  elFillAlpha     = $('#fill_alpha'),
 	  elFPS           = $('#fps'),
@@ -703,12 +714,17 @@ const bgFitOptions = [
 ];
 
 // General settings
-const generalOptionsElements = [ elAutoHide, elBgLocation, elBgMaxItems, elFsHeight, elInvertVolume, elMaxFPS, elPIPRatio, elPreserveFilenames, elSaveDir, elSaveQueue, elSurround ];
+const generalOptionsElements = [ elAutoHide, elBgLocation, elBgMaxItems, elExportAutoStop, elExportBitrate, elExportDuration, elExportFps, elExportRes, elFsHeight, elInvertVolume, elMaxFPS, elPIPRatio, elPreserveFilenames, elSaveDir, elSaveQueue, elSurround ];
 
 const generalOptionsDefaults = {
 	autoHide   : false,
 	bgLocation : BGFOLDER_SERVER,
 	bgMaxItems : 100,
+	exportAutoStop: EXPORT_STOP_OFF,
+	exportBitrate : 0,
+	exportDuration: 60,
+	exportFps     : 60,
+	exportRes     : 1080,
 	fsHeight   : 100,
 	invertVol  : false,
 	maxFPS     : 60,
@@ -723,6 +739,33 @@ const maxFpsOptions = [
 	[ 30, '30' ],
 	[ 60, '60' ],
 	[ 0, 'unlimited' ]
+];
+
+const exportResOptions = [
+	[ 1080, '1080p' ],
+	[ 720,  '720p'  ],
+	[ 480,  '480p'  ],
+	[ EXPORT_RES_NATIVE, 'Match window' ]
+];
+
+const exportFpsOptions = [
+	[ 60, '60 fps' ],
+	[ 30, '30 fps' ],
+	[ 24, '24 fps' ]
+];
+
+const exportBitrateOptions = [
+	[ 0,       'Auto'   ],
+	[ 4000000, '4 Mbps' ],
+	[ 8000000, '8 Mbps' ],
+	[ 12000000, '12 Mbps' ],
+	[ 16000000, '16 Mbps' ]
+];
+
+const exportAutoStopOptions = [
+	[ EXPORT_STOP_OFF,      'Off'          ],
+	[ EXPORT_STOP_TRACK,    'End of track' ],
+	[ EXPORT_STOP_DURATION, 'Time limit'   ]
 ];
 
 const pipRatioOptions = [
@@ -2292,6 +2335,12 @@ function loadPreferences( serverConfig ) {
 
 	populateSelect( elMaxFPS, maxFpsOptions );
 
+	populateSelect( elExportRes, exportResOptions );
+	populateSelect( elExportFps, exportFpsOptions );
+	populateSelect( elExportBitrate, exportBitrateOptions );
+	populateSelect( elExportAutoStop, exportAutoStopOptions );
+	setRangeAtts( elExportDuration, 1, 3600 );
+
 	populateSelect( elBgLocation, [
 		[ BGFOLDER_NONE,   'Disable'  ],
 		[ BGFOLDER_SERVER, 'Built-in' ],
@@ -3424,6 +3473,11 @@ function savePreferences( key ) {
 			autoHide   : elAutoHide.checked,
 			bgLocation : elBgLocation.value,
 			bgMaxItems : elBgMaxItems.value,
+			exportAutoStop: elExportAutoStop.value,
+			exportBitrate : elExportBitrate.value,
+			exportDuration: elExportDuration.value,
+			exportFps     : elExportFps.value,
+			exportRes     : elExportRes.value,
 			fsHeight   : elFsHeight.value,
 			invertVol  : elInvertVolume.checked,
 			maxFPS     : elMaxFPS.value,
@@ -3606,6 +3660,12 @@ function setGeneralOptions( options ) {
 	elAutoHide.checked  = options.autoHide;
 	elBgLocation.value  = options.bgLocation;
 	elBgMaxItems.value  = options.bgMaxItems;
+	elExportAutoStop.value = options.exportAutoStop;
+	elExportBitrate.value  = options.exportBitrate;
+	elExportDuration.value = options.exportDuration;
+	elExportFps.value      = options.exportFps;
+	elExportRes.value      = options.exportRes;
+	elExportDuration.disabled = options.exportAutoStop != EXPORT_STOP_DURATION;
 	elFsHeight.value    = options.fsHeight;
 	elInvertVolume.checked = options.invertVol;
 	elMaxFPS.value      = options.maxFPS;
@@ -3802,6 +3862,10 @@ function setProperty( elems, save = true ) {
 			case elFreqScale:
 				audioMotion.frequencyScale = getControlValue( elFreqScale );
 				updateRangeValue( elBandCount );
+				break;
+
+			case elExportAutoStop:
+				elExportDuration.disabled = elExportAutoStop.value != EXPORT_STOP_DURATION;
 				break;
 
 			case elFsHeight:
@@ -4087,6 +4151,7 @@ async function setSource( isMicSource, callback ) {
 				if ( isPlaying() )
 					audioElement[ currAudio ].pause();
 				audioMotion.connectInput( micStream );
+				refreshExportAudioTap();
 				consoleLog( 'Audio source set to microphone' );
 			})
 			.catch( err => {
@@ -4110,6 +4175,7 @@ async function setSource( isMicSource, callback ) {
 			audioMotion.disconnectInput( micStream );
 			micStream.mediaStream.getTracks()[0].stop(); // stop (release) stream
 			micStream = null;
+			refreshExportAudioTap();
 		}
 		consoleLog( 'Audio source set to built-in player' );
 		if ( callback )
@@ -4772,6 +4838,8 @@ function toggleMultiChannel() {
 			audioMotion.connectInput( panNode );
 	}
 
+	refreshExportAudioTap();
+
 	// NOTE: highest standard speaker layout is 5.1 - https://webaudio.github.io/web-audio-api/#ChannelLayouts
 	destination.channelCount = Math.min( isSurround ? 6 : 2, maxChannelCount );
 	consoleLog( `Surround audio output ${ isSurround ? 'enabled' : 'disabled' }. Device supports ${ maxChannelCount } channels; channels in use: ${ destination.channelCount }` );
@@ -4815,7 +4883,7 @@ function toggleMute( mute ) {
 
 /**
  * Spectrum video export - composites the analyzer area (background, spectrum and OSD)
- * and records it together with the analyzer audio output.
+ * and records it with the original (pre-volume) audio of the current source.
  */
 
 const EXPORT_MIME_TYPES = [
@@ -4827,7 +4895,8 @@ const EXPORT_MIME_TYPES = [
 ];
 
 let exportRecorder, exportCanvas, exportCtx, exportRaf, exportStream,
-	exportAudioDest, exportChunks = [], exportBgSrc = '', exportBgImage = null;
+	exportAudioDest, exportAudioSources = [], exportAutoStopMode = EXPORT_STOP_OFF,
+	exportAutoStopTimer = 0, exportChunks = [], exportBgSrc = '', exportBgImage = null;
 
 // return the first video container supported by MediaRecorder, or null
 function getExportMimeType() {
@@ -4841,6 +4910,63 @@ function getExportMimeType() {
 		catch ( e ) {}
 	}
 	return null;
+}
+
+// connect the analyzer input sources to the export destination, bypassing volume and mute
+function connectExportAudioSources() {
+	if ( ! exportAudioDest )
+		return;
+
+	for ( const node of audioMotion.connectedSources ) {
+		if ( exportAudioSources.includes( node ) )
+			continue;
+		try {
+			node.connect( exportAudioDest );
+			exportAudioSources.push( node );
+		}
+		catch ( e ) {}
+	}
+}
+
+// rebuild the export audio tap after the analyzer input sources change
+function refreshExportAudioTap() {
+	if ( ! exportAudioDest )
+		return;
+
+	for ( const node of exportAudioSources ) {
+		try {
+			node.disconnect( exportAudioDest );
+		}
+		catch ( e ) {}
+	}
+	exportAudioSources = [];
+	connectExportAudioSources();
+}
+
+// compute the export canvas size from the selected resolution option
+function getExportDimensions() {
+	const baseWidth  = elContainer.clientWidth,
+		  baseHeight = elContainer.clientHeight;
+
+	if ( ! baseWidth || ! baseHeight )
+		return null;
+
+	const option = elExportRes.value;
+	let scale;
+
+	if ( option == EXPORT_RES_NATIVE )
+		scale = Math.min( Math.max( window.devicePixelRatio || 1, 1 ), 2 );
+	else
+		scale = +option / Math.max( baseWidth, baseHeight );
+
+	let width  = Math.round( baseWidth * scale ),
+		height = Math.round( baseHeight * scale );
+
+	// video encoders require even dimensions
+	width  += width % 2;
+	height += height % 2;
+
+	return { width, height };
 }
 
 // download a Blob with the given file name
@@ -5071,13 +5197,24 @@ function cleanupVideoExport() {
 	}
 
 	if ( exportAudioDest ) {
-		try {
-			audioMotion.disconnectOutput( exportAudioDest );
+		for ( const node of exportAudioSources ) {
+			try {
+				node.disconnect( exportAudioDest );
+			}
+			catch ( e ) {}
 		}
-		catch ( e ) {}
+		exportAudioDest.stream.getTracks().forEach( track => track.stop() );
 		exportAudioDest = null;
 	}
 
+	exportAudioSources = [];
+
+	if ( exportAutoStopTimer ) {
+		clearTimeout( exportAutoStopTimer );
+		exportAutoStopTimer = 0;
+	}
+
+	exportAutoStopMode = EXPORT_STOP_OFF;
 	exportRecorder = null;
 	exportCanvas = exportCtx = null;
 	exportChunks = [];
@@ -5103,14 +5240,14 @@ function startVideoExport() {
 		return;
 	}
 
-	const scale  = Math.min( Math.max( window.devicePixelRatio || 1, 1 ), 2 ),
-		  width  = Math.round( elContainer.clientWidth * scale ),
-		  height = Math.round( elContainer.clientHeight * scale );
+	const dimensions = getExportDimensions();
 
-	if ( ! width || ! height ) {
+	if ( ! dimensions ) {
 		notie.alert({ text: 'Analyzer area is not visible', time: 5 });
 		return;
 	}
+
+	const { width, height } = dimensions;
 
 	exportCanvas = document.createElement('canvas');
 	exportCanvas.width = width;
@@ -5126,7 +5263,7 @@ function startVideoExport() {
 
 	try {
 		exportAudioDest = audioMotion.audioCtx.createMediaStreamDestination();
-		audioMotion.connectOutput( exportAudioDest );
+		connectExportAudioSources();
 	}
 	catch ( err ) {
 		consoleLog( `Could not capture audio for video export - ${ err }`, true );
@@ -5146,8 +5283,16 @@ function startVideoExport() {
 		return;
 	}
 
-	const fps     = Math.min( +audioMotion.maxFPS || 60, 60 ),
-		  bitrate = Math.min( 16000000, Math.max( 4000000, Math.round( width * height * fps * .06 ) ) );
+	const maxFPS = +audioMotion.maxFPS || 0;
+	let fps = +elExportFps.value || 60;
+	if ( maxFPS && fps > maxFPS )
+		fps = maxFPS;
+	fps = Math.max( 1, Math.min( 60, fps ) );
+
+	const selectedBitrate = +elExportBitrate.value || 0,
+		  bitrate = Math.min( 50000000, Math.max( 500000, selectedBitrate || Math.round( width * height * fps * .06 ) ) );
+
+	exportAutoStopMode = elExportAutoStop.value;
 
 	try {
 		const canvasStream = exportCanvas.captureStream( fps );
@@ -5200,6 +5345,16 @@ function startVideoExport() {
 	exportRaf = requestAnimationFrame( renderExportFrame );
 	setExportButtonState( true );
 
+	if ( exportAutoStopMode == EXPORT_STOP_DURATION ) {
+		const seconds = Math.max( 1, +elExportDuration.value || 60 );
+		exportAutoStopTimer = setTimeout( () => {
+			exportAutoStopTimer = 0;
+			consoleLog( `Video export time limit reached (${ seconds }s)` );
+			notie.alert({ text: 'Video export time limit reached', time: 5 });
+			stopVideoExport();
+		}, seconds * 1000 );
+	}
+
 	if ( getComputedStyle( elWarp ).display != 'none' )
 		notie.alert({ text: '3D background effects are not included in canvas export', time: 5 });
 
@@ -5210,13 +5365,16 @@ function startVideoExport() {
 }
 
 function stopVideoExport() {
-	if ( ! exportRecorder )
+	if ( ! exportRecorder || exportRecorder.state == 'inactive' )
 		return;
 
-	if ( exportRecorder.state != 'inactive' )
+	try {
 		exportRecorder.stop();
-	else
+	}
+	catch ( err ) {
+		consoleLog( `Could not stop video export - ${ err }`, true );
 		cleanupVideoExport();
+	}
 }
 
 function toggleVideoExport() {
@@ -5225,6 +5383,15 @@ function toggleVideoExport() {
 	else
 		startVideoExport();
 }
+
+// requestAnimationFrame pauses on hidden tabs, so stop and save the recording instead of freezing the video
+document.addEventListener( 'visibilitychange', () => {
+	if ( document.hidden && exportRecorder ) {
+		consoleLog( 'Tab hidden - video export stopped and saved', true );
+		notie.alert({ text: 'Tab hidden - video export stopped and saved', time: 5 });
+		stopVideoExport();
+	}
+} );
 
 /**
  * Convert value of a range control to a friendly text label
@@ -5477,6 +5644,11 @@ function updateRangeValue( el ) {
 	// event handlers for audio elements
 
 	const audioOnEnded = e => {
+		if ( exportRecorder && exportAutoStopMode == EXPORT_STOP_TRACK && e.target == audioElement[ currAudio ] ) {
+			consoleLog( 'Video export stopped at end of track' );
+			stopVideoExport();
+		}
+
 		const isNextSong = playNextSong( true );
 		debugLog( 'audioOnEnded', { mediaEl: e.target.id.slice(-1), isNextSong } );
 		if ( ! isNextSong ) {

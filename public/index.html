@@ -689,6 +689,28 @@
 				</div>
 			</details>
 
+			<details>
+				<summary>Spectrum video export</summary>
+				<div class="grid grid-2-cols align-center">
+					<p>Resolution:</p>
+					<select id="export_res"></select>
+
+					<p>Frame rate:</p>
+					<select id="export_fps"></select>
+
+					<p>Video bitrate:</p>
+					<select id="export_bitrate"></select>
+
+					<p>Stop automatically:</p>
+					<select id="export_autostop"></select>
+
+					<p>Time limit (seconds):</p>
+					<input id="export_duration" type="number" min="1">
+
+					<p class="colspan-2"><br><strong>Exported audio uses the original track level, not the player volume.</strong></p>
+				</div>
+			</details>
+
 			<details id="gradients_management">
 				<summary>Gradients management
 					<a class="link-to-docs" href="https://audiomotion.app/docs/#/configuration?id=gradients-management" target="_blank"></a>
