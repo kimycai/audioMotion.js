@@ -1,0 +1,768 @@
+diff --git a/public/index.html b/public/index.html
+index 13e482b..fd23ae3 100644
+--- a/public/index.html
++++ b/public/index.html
+@@ -194,6 +194,8 @@
+ 			<button id="toggle_panel" class="material-symbols-rounded"></button>
+ 			<ul class="button-bar function-buttons">
+ 				<li id="btn_pip"><a href="#!">PIP</a>
++				<li id="btn_export" class="help"><a href="#!">Export</a>
++					<span class="tooltip">Record the analyzer area as a video, including audio, OSD and cover</span>
+ 				<li id="btn_fullscreen"><a href="#!"><u>F</u>ullscreen</a>
+ 				<li><a href="#config">Configuration</a>
+ 				<li><a href="#help">Help</a>
+@@ -687,6 +689,28 @@
+ 				</div>
+ 			</details>
+ 
++			<details>
++				<summary>Spectrum video export</summary>
++				<div class="grid grid-2-cols align-center">
++					<p>Resolution:</p>
++					<select id="export_res"></select>
++
++					<p>Frame rate:</p>
++					<select id="export_fps"></select>
++
++					<p>Video bitrate:</p>
++					<select id="export_bitrate"></select>
++
++					<p>Stop automatically:</p>
++					<select id="export_autostop"></select>
++
++					<p>Time limit (seconds):</p>
++					<input id="export_duration" type="number" min="1">
++
++					<p class="colspan-2"><br><strong>Exported audio uses the original track level, not the player volume.</strong></p>
++				</div>
++			</details>
++
+ 			<details id="gradients_management">
+ 				<summary>Gradients management
+ 					<a class="link-to-docs" href="https://audiomotion.app/docs/#/configuration?id=gradients-management" target="_blank"></a>
+diff --git a/src/index.js b/src/index.js
+index 5cb0660..f8b3ea5 100644
+--- a/src/index.js
++++ b/src/index.js
+@@ -233,6 +233,12 @@ const SUBS_BG_NONE      = 'none',
+ 	  SUBS_POS_CENTER   = 'center',
+ 	  SUBS_POS_TOP      = 'top';
+ 
++// Spectrum video export options
++const EXPORT_RES_NATIVE    = 'native',
++	  EXPORT_STOP_OFF      = '0',
++	  EXPORT_STOP_TRACK    = 'track',
++	  EXPORT_STOP_DURATION = 'duration';
++
+ // Update banner settings
+ const UPDATE_BANNER_TIMEOUT = 10000,  // time visible (milliseconds)
+ 	  UPDATE_SHOW_CSS_CLASS = 'show'; // active CSS class
+@@ -267,6 +273,11 @@ const elAlphaBars     = $('#alpha_bars'),
+ 	  elDebug         = $('#debug'),
+ 	  elDim           = $('#bg_dim'),			// background image/video darkening layer
+ 	  elEndTimeout    = $('#end_timeout'),
++	  elExportAutoStop= $('#export_autostop'),
++	  elExportBitrate = $('#export_bitrate'),
++	  elExportDuration= $('#export_duration'),
++	  elExportFps     = $('#export_fps'),
++	  elExportRes     = $('#export_res'),
+ 	  elFFTsize       = $('#fft_size'),
+ 	  elFillAlpha     = $('#fill_alpha'),
+ 	  elFPS           = $('#fps'),
+@@ -703,12 +714,17 @@ const bgFitOptions = [
+ ];
+ 
+ // General settings
+-const generalOptionsElements = [ elAutoHide, elBgLocation, elBgMaxItems, elFsHeight, elInvertVolume, elMaxFPS, elPIPRatio, elPreserveFilenames, elSaveDir, elSaveQueue, elSurround ];
++const generalOptionsElements = [ elAutoHide, elBgLocation, elBgMaxItems, elExportAutoStop, elExportBitrate, elExportDuration, elExportFps, elExportRes, elFsHeight, elInvertVolume, elMaxFPS, elPIPRatio, elPreserveFilenames, elSaveDir, elSaveQueue, elSurround ];
+ 
+ const generalOptionsDefaults = {
+ 	autoHide   : false,
+ 	bgLocation : BGFOLDER_SERVER,
+ 	bgMaxItems : 100,
++	exportAutoStop: EXPORT_STOP_OFF,
++	exportBitrate : 0,
++	exportDuration: 60,
++	exportFps     : 60,
++	exportRes     : 1080,
+ 	fsHeight   : 100,
+ 	invertVol  : false,
+ 	maxFPS     : 60,
+@@ -725,6 +741,33 @@ const maxFpsOptions = [
+ 	[ 0, 'unlimited' ]
+ ];
+ 
++const exportResOptions = [
++	[ 1080, '1080p' ],
++	[ 720,  '720p'  ],
++	[ 480,  '480p'  ],
++	[ EXPORT_RES_NATIVE, 'Match window' ]
++];
++
++const exportFpsOptions = [
++	[ 60, '60 fps' ],
++	[ 30, '30 fps' ],
++	[ 24, '24 fps' ]
++];
++
++const exportBitrateOptions = [
++	[ 0,       'Auto'   ],
++	[ 4000000, '4 Mbps' ],
++	[ 8000000, '8 Mbps' ],
++	[ 12000000, '12 Mbps' ],
++	[ 16000000, '16 Mbps' ]
++];
++
++const exportAutoStopOptions = [
++	[ EXPORT_STOP_OFF,      'Off'          ],
++	[ EXPORT_STOP_TRACK,    'End of track' ],
++	[ EXPORT_STOP_DURATION, 'Time limit'   ]
++];
++
+ const pipRatioOptions = [
+ 	[ 1, '1:1' ],
+ 	[ 1.33, '4:3' ],
+@@ -2292,6 +2335,12 @@ function loadPreferences( serverConfig ) {
+ 
+ 	populateSelect( elMaxFPS, maxFpsOptions );
+ 
++	populateSelect( elExportRes, exportResOptions );
++	populateSelect( elExportFps, exportFpsOptions );
++	populateSelect( elExportBitrate, exportBitrateOptions );
++	populateSelect( elExportAutoStop, exportAutoStopOptions );
++	setRangeAtts( elExportDuration, 1, 3600 );
++
+ 	populateSelect( elBgLocation, [
+ 		[ BGFOLDER_NONE,   'Disable'  ],
+ 		[ BGFOLDER_SERVER, 'Built-in' ],
+@@ -3424,6 +3473,11 @@ function savePreferences( key ) {
+ 			autoHide   : elAutoHide.checked,
+ 			bgLocation : elBgLocation.value,
+ 			bgMaxItems : elBgMaxItems.value,
++			exportAutoStop: elExportAutoStop.value,
++			exportBitrate : elExportBitrate.value,
++			exportDuration: elExportDuration.value,
++			exportFps     : elExportFps.value,
++			exportRes     : elExportRes.value,
+ 			fsHeight   : elFsHeight.value,
+ 			invertVol  : elInvertVolume.checked,
+ 			maxFPS     : elMaxFPS.value,
+@@ -3606,6 +3660,12 @@ function setGeneralOptions( options ) {
+ 	elAutoHide.checked  = options.autoHide;
+ 	elBgLocation.value  = options.bgLocation;
+ 	elBgMaxItems.value  = options.bgMaxItems;
++	elExportAutoStop.value = options.exportAutoStop;
++	elExportBitrate.value  = options.exportBitrate;
++	elExportDuration.value = options.exportDuration;
++	elExportFps.value      = options.exportFps;
++	elExportRes.value      = options.exportRes;
++	elExportDuration.disabled = options.exportAutoStop != EXPORT_STOP_DURATION;
+ 	elFsHeight.value    = options.fsHeight;
+ 	elInvertVolume.checked = options.invertVol;
+ 	elMaxFPS.value      = options.maxFPS;
+@@ -3804,6 +3864,10 @@ function setProperty( elems, save = true ) {
+ 				updateRangeValue( elBandCount );
+ 				break;
+ 
++			case elExportAutoStop:
++				elExportDuration.disabled = elExportAutoStop.value != EXPORT_STOP_DURATION;
++				break;
++
+ 			case elFsHeight:
+ 				elAnalyzer.style.height = `${elFsHeight.value}%`;
+ 				break;
+@@ -4087,6 +4151,7 @@ async function setSource( isMicSource, callback ) {
+ 				if ( isPlaying() )
+ 					audioElement[ currAudio ].pause();
+ 				audioMotion.connectInput( micStream );
++				refreshExportAudioTap();
+ 				consoleLog( 'Audio source set to microphone' );
+ 			})
+ 			.catch( err => {
+@@ -4110,6 +4175,7 @@ async function setSource( isMicSource, callback ) {
+ 			audioMotion.disconnectInput( micStream );
+ 			micStream.mediaStream.getTracks()[0].stop(); // stop (release) stream
+ 			micStream = null;
++			refreshExportAudioTap();
+ 		}
+ 		consoleLog( 'Audio source set to built-in player' );
+ 		if ( callback )
+@@ -4467,6 +4533,9 @@ function setUIEventListeners() {
+ 	// toggle Fullscreen
+ 	$('#btn_fullscreen').addEventListener( 'click', fullscreen );
+ 
++	// toggle spectrum video export
++	$('#btn_export').addEventListener( 'click', toggleVideoExport );
++
+ 	// Picture-In-Picture functionality
+ 
+ 	let canvasTrack, pipWindow;
+@@ -4769,6 +4838,8 @@ function toggleMultiChannel() {
+ 			audioMotion.connectInput( panNode );
+ 	}
+ 
++	refreshExportAudioTap();
++
+ 	// NOTE: highest standard speaker layout is 5.1 - https://webaudio.github.io/web-audio-api/#ChannelLayouts
+ 	destination.channelCount = Math.min( isSurround ? 6 : 2, maxChannelCount );
+ 	consoleLog( `Surround audio output ${ isSurround ? 'enabled' : 'disabled' }. Device supports ${ maxChannelCount } channels; channels in use: ${ destination.channelCount }` );
+@@ -4803,12 +4874,525 @@ function toggleMute( mute ) {
+ 	else
+ 		mute = elMute.checked;
+ 
++	// disconnect only the speakers, so an active video export can keep recording the audio
+ 	if ( mute )
+-		audioMotion.disconnectOutput();
++		audioMotion.disconnectOutput( audioMotion.audioCtx.destination );
+ 	else
+ 		audioMotion.connectOutput();
+ }
+ 
++/**
++ * Spectrum video export - composites the analyzer area (background, spectrum and OSD)
++ * and records it with the original (pre-volume) audio of the current source.
++ */
++
++const EXPORT_MIME_TYPES = [
++	'video/webm;codecs=vp9,opus',
++	'video/webm;codecs=vp8,opus',
++	'video/webm',
++	'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
++	'video/mp4'
++];
++
++let exportRecorder, exportCanvas, exportCtx, exportRaf, exportStream,
++	exportAudioDest, exportAudioSources = [], exportAutoStopMode = EXPORT_STOP_OFF,
++	exportAutoStopTimer = 0, exportChunks = [], exportBgSrc = '', exportBgImage = null;
++
++// return the first video container supported by MediaRecorder, or null
++function getExportMimeType() {
++	if ( ! window.MediaRecorder )
++		return null;
++	for ( const type of EXPORT_MIME_TYPES ) {
++		try {
++			if ( MediaRecorder.isTypeSupported( type ) )
++				return type;
++		}
++		catch ( e ) {}
++	}
++	return null;
++}
++
++// connect the analyzer input sources to the export destination, bypassing volume and mute
++function connectExportAudioSources() {
++	if ( ! exportAudioDest )
++		return;
++
++	for ( const node of audioMotion.connectedSources ) {
++		if ( exportAudioSources.includes( node ) )
++			continue;
++		try {
++			node.connect( exportAudioDest );
++			exportAudioSources.push( node );
++		}
++		catch ( e ) {}
++	}
++}
++
++// rebuild the export audio tap after the analyzer input sources change
++function refreshExportAudioTap() {
++	if ( ! exportAudioDest )
++		return;
++
++	for ( const node of exportAudioSources ) {
++		try {
++			node.disconnect( exportAudioDest );
++		}
++		catch ( e ) {}
++	}
++	exportAudioSources = [];
++	connectExportAudioSources();
++}
++
++// compute the export canvas size from the selected resolution option
++function getExportDimensions() {
++	const baseWidth  = elContainer.clientWidth,
++		  baseHeight = elContainer.clientHeight;
++
++	if ( ! baseWidth || ! baseHeight )
++		return null;
++
++	const option = elExportRes.value;
++	let scale;
++
++	if ( option == EXPORT_RES_NATIVE )
++		scale = Math.min( Math.max( window.devicePixelRatio || 1, 1 ), 2 );
++	else
++		scale = +option / Math.max( baseWidth, baseHeight );
++
++	let width  = Math.round( baseWidth * scale ),
++		height = Math.round( baseHeight * scale );
++
++	// video encoders require even dimensions
++	width  += width % 2;
++	height += height % 2;
++
++	return { width, height };
++}
++
++// download a Blob with the given file name
++function downloadBlob( blob, filename ) {
++	const url = URL.createObjectURL( blob );
++	const anchor = document.createElement('a');
++	anchor.href = url;
++	anchor.download = filename;
++	document.body.appendChild( anchor );
++	anchor.click();
++	anchor.remove();
++	setTimeout( () => URL.revokeObjectURL( url ), 10000 );
++}
++
++// build a safe file name for the exported video
++function getExportFileName( extension ) {
++	const { artist, title, filename } = audioElement[ currAudio ].dataset;
++	const base = [ artist, title ].filter( Boolean ).join( ' - ' ) || ( filename || 'audioMotion' ).replace( /\.[^.]+$/, '' );
++	return `${ base.replace( /[\\/:*?"<>|]+/g, '_' ).trim() || 'audioMotion' } - spectrum.${ extension }`;
++}
++
++// draw an image or video inside a rectangle, respecting object-fit
++function drawImageFit( ctx, source, x, y, width, height, fit, srcWidth, srcHeight ) {
++	srcWidth  = srcWidth  || source.width  || source.videoWidth;
++	srcHeight = srcHeight || source.height || source.videoHeight;
++
++	if ( ! srcWidth || ! srcHeight )
++		return;
++
++	let dx = x, dy = y, dw = width, dh = height;
++
++	if ( fit == 'cover' || fit == 'contain' ) {
++		const scale = fit == 'cover' ? Math.max( width / srcWidth, height / srcHeight ) : Math.min( width / srcWidth, height / srcHeight );
++		dw = srcWidth * scale;
++		dh = srcHeight * scale;
++		dx = x + ( width - dw ) / 2;
++		dy = y + ( height - dh ) / 2;
++	}
++
++	ctx.drawImage( source, dx, dy, dw, dh );
++}
++
++// draw the container background image using the current background-size and repeat settings
++function drawExportBackgroundImage( ctx, image, canvasWidth, canvasHeight ) {
++	const size = elContainer.style.backgroundSize || getComputedStyle( elContainer ).backgroundSize || 'auto 100%';
++
++	let width, height;
++
++	if ( size == 'cover' || size == 'contain' ) {
++		const scale = size == 'cover' ? Math.max( canvasWidth / image.width, canvasHeight / image.height ) : Math.min( canvasWidth / image.width, canvasHeight / image.height );
++		width  = image.width * scale;
++		height = image.height * scale;
++	}
++	else {
++		const parts = size.split( /\s+/ ),
++			  parseSize = ( value, base ) => {
++				if ( ! value || value == 'auto' )
++					return null;
++				const parsed = value.endsWith('%') ? base * parseFloat( value ) / 100 : parseFloat( value );
++				return Number.isFinite( parsed ) ? parsed : null;
++			  };
++
++		let w = parseSize( parts[0], canvasWidth ),
++			h = parts.length > 1 ? parseSize( parts[1], canvasHeight ) : null;
++
++		if ( w && ! h )
++			width = w, height = image.height * w / image.width;
++		else if ( h && ! w )
++			width = image.width * h / image.height, height = h;
++		else if ( w && h )
++			width = w, height = h;
++		else
++			width = image.width, height = image.height;
++	}
++
++	const y = ( canvasHeight - height ) / 2;
++
++	if ( elContainer.classList.contains('repeat') ) {
++		let x = ( canvasWidth - width ) / 2 % width;
++		if ( x > 0 )
++			x -= width;
++		for ( ; x < canvasWidth; x += width )
++			ctx.drawImage( image, x, y, width, height );
++	}
++	else
++		ctx.drawImage( image, ( canvasWidth - width ) / 2, y, width, height );
++}
++
++// draw the CSS background (color, image and dim layer)
++function drawExportBackground( ctx, canvasWidth, canvasHeight ) {
++	ctx.fillStyle = '#000';
++	ctx.fillRect( 0, 0, canvasWidth, canvasHeight );
++
++	const backgroundImage = getComputedStyle( elContainer ).backgroundImage,
++		  match           = backgroundImage.match( /^url\((['"]?)(.*?)\1\)$/ ),
++		  src             = match ? match[2] : '';
++
++	if ( src != exportBgSrc ) {
++		exportBgSrc = src;
++		exportBgImage = null;
++
++		if ( src ) {
++			const image = new Image();
++			if ( /^https?:/i.test( src ) )
++				image.crossOrigin = 'anonymous';
++			image.onload = () => {
++				if ( exportBgSrc == src )
++					exportBgImage = image;
++			};
++			image.onerror = () => {
++				if ( exportBgSrc == src )
++					consoleLog( 'Could not load background image for video export', true );
++			};
++			image.src = src;
++		}
++	}
++
++	if ( exportBgImage )
++		drawExportBackgroundImage( ctx, exportBgImage, canvasWidth, canvasHeight );
++}
++
++// draw a visible media element (background video or current video track)
++function drawExportMedia( ctx, media, containerRect, canvasWidth, canvasHeight ) {
++	const style = getComputedStyle( media );
++
++	if ( style.display == 'none' || style.visibility == 'hidden' || ! media.videoWidth || media.readyState < 2 )
++		return;
++
++	const rect   = media.getBoundingClientRect(),
++		  x      = ( rect.left - containerRect.left ) / containerRect.width * canvasWidth,
++		  y      = ( rect.top - containerRect.top ) / containerRect.height * canvasHeight,
++		  width  = rect.width / containerRect.width * canvasWidth,
++		  height = rect.height / containerRect.height * canvasHeight;
++
++	if ( ! width || ! height )
++		return;
++
++	ctx.save();
++	ctx.beginPath();
++	ctx.rect( x, y, width, height );
++	ctx.clip();
++	drawImageFit( ctx, media, x, y, width, height, style.objectFit || 'cover', media.videoWidth, media.videoHeight );
++	ctx.restore();
++}
++
++// draw the darkening layer used over background images and videos
++function drawExportDim( ctx, canvasWidth, canvasHeight ) {
++	const style = getComputedStyle( elDim );
++
++	if ( style.display == 'none' )
++		return;
++
++	const color = style.backgroundColor;
++	if ( color && color != 'rgba(0, 0, 0, 0)' && color != 'transparent' ) {
++		ctx.fillStyle = color;
++		ctx.fillRect( 0, 0, canvasWidth, canvasHeight );
++	}
++}
++
++// draw the analyzer canvas in its current on-screen position and size
++function drawExportAnalyzer( ctx, containerRect, canvasWidth, canvasHeight ) {
++	if ( getComputedStyle( elAnalyzer ).display == 'none' )
++		return;
++
++	const rect = elAnalyzer.getBoundingClientRect();
++	if ( ! rect.width || ! rect.height )
++		return;
++
++	ctx.drawImage(
++		audioMotion.canvas,
++		( rect.left - containerRect.left ) / containerRect.width * canvasWidth,
++		( rect.top - containerRect.top ) / containerRect.height * canvasHeight,
++		rect.width / containerRect.width * canvasWidth,
++		rect.height / containerRect.height * canvasHeight
++	);
++}
++
++// composite one export frame
++function drawExportFrame() {
++	const containerRect = elContainer.getBoundingClientRect();
++	if ( ! containerRect.width || ! containerRect.height )
++		return;
++
++	const width  = exportCanvas.width,
++		  height = exportCanvas.height;
++
++	drawExportBackground( exportCtx, width, height );
++	drawExportMedia( exportCtx, elVideo, containerRect, width, height );
++	for ( const media of audioElement )
++		drawExportMedia( exportCtx, media, containerRect, width, height );
++	drawExportDim( exportCtx, width, height );
++	drawExportAnalyzer( exportCtx, containerRect, width, height );
++
++	if ( elOSD.width && elOSD.height )
++		exportCtx.drawImage( elOSD, 0, 0, width, height );
++}
++
++function renderExportFrame() {
++	try {
++		drawExportFrame();
++	}
++	catch ( err ) {
++		consoleLog( `Video export stopped - ${ err }`, true );
++		stopVideoExport();
++		return;
++	}
++
++	exportRaf = requestAnimationFrame( renderExportFrame );
++}
++
++function setExportButtonState( recording ) {
++	const button = $('#btn_export');
++	if ( ! button )
++		return;
++	button.classList.toggle( 'recording', recording );
++	button.querySelector('a').innerText = recording ? 'Stop' : 'Export';
++}
++
++function cleanupVideoExport() {
++	if ( exportRaf ) {
++		cancelAnimationFrame( exportRaf );
++		exportRaf = 0;
++	}
++
++	if ( exportStream ) {
++		exportStream.getTracks().forEach( track => track.stop() );
++		exportStream = null;
++	}
++
++	if ( exportAudioDest ) {
++		for ( const node of exportAudioSources ) {
++			try {
++				node.disconnect( exportAudioDest );
++			}
++			catch ( e ) {}
++		}
++		exportAudioDest.stream.getTracks().forEach( track => track.stop() );
++		exportAudioDest = null;
++	}
++
++	exportAudioSources = [];
++
++	if ( exportAutoStopTimer ) {
++		clearTimeout( exportAutoStopTimer );
++		exportAutoStopTimer = 0;
++	}
++
++	exportAutoStopMode = EXPORT_STOP_OFF;
++	exportRecorder = null;
++	exportCanvas = exportCtx = null;
++	exportChunks = [];
++	exportBgSrc = '';
++	exportBgImage = null;
++	setExportButtonState( false );
++}
++
++function startVideoExport() {
++	if ( exportRecorder )
++		return;
++
++	if ( ! window.MediaRecorder || ! HTMLCanvasElement.prototype.captureStream ) {
++		consoleLog( 'Video export is not supported by this browser', true );
++		notie.alert({ text: 'Video export is not supported by this browser', time: 5 });
++		return;
++	}
++
++	const mimeType = getExportMimeType();
++	if ( ! mimeType ) {
++		consoleLog( 'No supported video format found for export', true );
++		notie.alert({ text: 'No supported video format found', time: 5 });
++		return;
++	}
++
++	const dimensions = getExportDimensions();
++
++	if ( ! dimensions ) {
++		notie.alert({ text: 'Analyzer area is not visible', time: 5 });
++		return;
++	}
++
++	const { width, height } = dimensions;
++
++	exportCanvas = document.createElement('canvas');
++	exportCanvas.width = width;
++	exportCanvas.height = height;
++	exportCtx = exportCanvas.getContext('2d');
++
++	exportChunks = [];
++	exportBgSrc = '';
++	exportBgImage = null;
++
++	if ( audioMotion.audioCtx.state == 'suspended' )
++		audioMotion.audioCtx.resume().catch( () => {} );
++
++	try {
++		exportAudioDest = audioMotion.audioCtx.createMediaStreamDestination();
++		connectExportAudioSources();
++	}
++	catch ( err ) {
++		consoleLog( `Could not capture audio for video export - ${ err }`, true );
++		notie.alert({ text: 'Could not capture audio for export', time: 5 });
++		exportAudioDest = null;
++		exportCanvas = exportCtx = null;
++		return;
++	}
++
++	try {
++		drawExportFrame();
++	}
++	catch ( err ) {
++		consoleLog( `Could not draw video export frame - ${ err }`, true );
++		notie.alert({ text: 'Could not draw the export frame', time: 5 });
++		cleanupVideoExport();
++		return;
++	}
++
++	const maxFPS = +audioMotion.maxFPS || 0;
++	let fps = +elExportFps.value || 60;
++	if ( maxFPS && fps > maxFPS )
++		fps = maxFPS;
++	fps = Math.max( 1, Math.min( 60, fps ) );
++
++	const selectedBitrate = +elExportBitrate.value || 0,
++		  bitrate = Math.min( 50000000, Math.max( 500000, selectedBitrate || Math.round( width * height * fps * .06 ) ) );
++
++	exportAutoStopMode = elExportAutoStop.value;
++
++	try {
++		const canvasStream = exportCanvas.captureStream( fps );
++		exportStream = new MediaStream( [ ...canvasStream.getVideoTracks(), ...exportAudioDest.stream.getAudioTracks() ] );
++		exportRecorder = new MediaRecorder( exportStream, {
++			mimeType,
++			videoBitsPerSecond: bitrate,
++			audioBitsPerSecond: 128000
++		});
++	}
++	catch ( err ) {
++		consoleLog( `Could not start video export - ${ err }`, true );
++		notie.alert({ text: 'Could not start video export', time: 5 });
++		cleanupVideoExport();
++		return;
++	}
++
++	exportRecorder.ondataavailable = event => {
++		if ( event.data && event.data.size )
++			exportChunks.push( event.data );
++	};
++
++	exportRecorder.onerror = event => {
++		consoleLog( `Video export error - ${ event.error || 'unknown error' }`, true );
++		stopVideoExport();
++	};
++
++	exportRecorder.onstop = () => {
++		const blob = new Blob( exportChunks, { type: mimeType } );
++
++		if ( blob.size ) {
++			const extension = mimeType.includes('mp4') ? 'mp4' : 'webm';
++			downloadBlob( blob, getExportFileName( extension ) );
++			consoleLog( `Video export saved (${ ( blob.size / 1048576 ).toFixed(1) } MB)` );
++			notie.alert({ text: 'Video export saved', time: 5 });
++		}
++
++		cleanupVideoExport();
++	};
++
++	try {
++		exportRecorder.start( 1000 );
++	}
++	catch ( err ) {
++		consoleLog( `Could not start video export - ${ err }`, true );
++		cleanupVideoExport();
++		return;
++	}
++
++	exportRaf = requestAnimationFrame( renderExportFrame );
++	setExportButtonState( true );
++
++	if ( exportAutoStopMode == EXPORT_STOP_DURATION ) {
++		const seconds = Math.max( 1, +elExportDuration.value || 60 );
++		exportAutoStopTimer = setTimeout( () => {
++			exportAutoStopTimer = 0;
++			consoleLog( `Video export time limit reached (${ seconds }s)` );
++			notie.alert({ text: 'Video export time limit reached', time: 5 });
++			stopVideoExport();
++		}, seconds * 1000 );
++	}
++
++	if ( getComputedStyle( elWarp ).display != 'none' )
++		notie.alert({ text: '3D background effects are not included in canvas export', time: 5 });
++
++	if ( ! elSource.checked && ! isPlaying() )
++		notie.alert({ text: 'Playback is paused - the exported video will be static', time: 5 });
++
++	consoleLog( 'Video export started - keep this tab visible while recording' );
++}
++
++function stopVideoExport() {
++	if ( ! exportRecorder || exportRecorder.state == 'inactive' )
++		return;
++
++	try {
++		exportRecorder.stop();
++	}
++	catch ( err ) {
++		consoleLog( `Could not stop video export - ${ err }`, true );
++		cleanupVideoExport();
++	}
++}
++
++function toggleVideoExport() {
++	if ( exportRecorder )
++		stopVideoExport();
++	else
++		startVideoExport();
++}
++
++// requestAnimationFrame pauses on hidden tabs, so stop and save the recording instead of freezing the video
++document.addEventListener( 'visibilitychange', () => {
++	if ( document.hidden && exportRecorder ) {
++		consoleLog( 'Tab hidden - video export stopped and saved', true );
++		notie.alert({ text: 'Tab hidden - video export stopped and saved', time: 5 });
++		stopVideoExport();
++	}
++} );
++
+ /**
+  * Convert value of a range control to a friendly text label
+  */
+@@ -5060,6 +5644,11 @@ function updateRangeValue( el ) {
+ 	// event handlers for audio elements
+ 
+ 	const audioOnEnded = e => {
++		if ( exportRecorder && exportAutoStopMode == EXPORT_STOP_TRACK && e.target == audioElement[ currAudio ] ) {
++			consoleLog( 'Video export stopped at end of track' );
++			stopVideoExport();
++		}
++
+ 		const isNextSong = playNextSong( true );
+ 		debugLog( 'audioOnEnded', { mediaEl: e.target.id.slice(-1), isNextSong } );
+ 		if ( ! isNextSong ) {
+diff --git a/src/styles.css b/src/styles.css
+index 0244d04..93ca358 100644
+--- a/src/styles.css
++++ b/src/styles.css
+@@ -365,10 +365,15 @@ a.button:visited {
+ }
+ 
+ .function-buttons {
+-	grid-template-columns: repeat( 4, 100px ) !important; /* `auto-fit` doesn't seem to work with justify ?? */
++	grid-template-columns: repeat( 5, 100px ) !important; /* `auto-fit` doesn't seem to work with justify ?? */
+ 	justify-self: end;
+ }
+ 
++#btn_export.recording > a {
++	color: #e8463a;
++	font-weight: 600;
++}
++
+ .panel-selection {
+ 	grid-template-columns: repeat( auto-fit, 100px ) !important;
+ }
