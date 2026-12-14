@@ -3,7 +3,7 @@
  * Captures the live analyzer, OSD and background video together with player audio.
  * The first version records in real time and exports WebM where supported.
  */
-export function initVideoExport( { getAudioContext, getAudioElement, getAnalyzerCanvas, getOverlayCanvas, getBackgroundVideo } ) {
+export function initVideoExport( { getAudioContext, getAudioElement, getAnalyzerCanvas, getOverlayCanvas, getBackgroundVideo, getIsMicInput } ) {
 	const trigger = document.querySelector( '#btn_video_export' );
 	if ( ! trigger )
 		return;
