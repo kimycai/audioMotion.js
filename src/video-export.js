@@ -1,9 +1,9 @@
 /**
  * Automatic spectrum video export.
- * Captures the live analyzer and OSD canvases plus the existing Web Audio signal.
+ * Captures the live analyzer, OSD and background video together with player audio.
  * The first version records in real time and exports WebM where supported.
  */
-export function initVideoExport( { getAudioContext, getAudioNode, getAudioElement, getAnalyzerCanvas, getOverlayCanvas, getBackgroundVideo } ) {
+export function initVideoExport( { getAudioContext, getAudioElement, getAnalyzerCanvas, getOverlayCanvas, getBackgroundVideo } ) {
 	const trigger = document.querySelector( '#btn_video_export' );
 	if ( ! trigger )
 		return;
@@ -42,8 +42,6 @@ export function initVideoExport( { getAudioContext, getAudioNode, getAudioElemen
 	const cancelButton = panel.querySelector( '.video-export-cancel' );
 	let recorder = null;
 	let animationFrame = 0;
-	let audioDestination = null;
-	let audioNode = null;
 	let outputStream = null;
 	let chunks = [];
 	let activeAudio = null;
@@ -61,7 +59,7 @@ export function initVideoExport( { getAudioContext, getAudioNode, getAudioElemen
 			outputStream.getTracks().forEach( track => track.stop() );
 		if ( activeAudio )
 			activeAudio.removeEventListener( 'ended', onTrackEnded );
-		audioDestination = audioNode = outputStream = activeAudio = null;
+		outputStream = activeAudio = null;
 		recorder = null;
 		startButton.disabled = false;
 		cancelButton.disabled = true;
@@ -178,8 +176,10 @@ export function initVideoExport( { getAudioContext, getAudioNode, getAudioElemen
 			await activeAudio.play();
 		}
 		catch( error ) {
-			if ( recorder && recorder.state !== 'inactive' )
+			if ( recorder && recorder.state !== 'inactive' ) {
+				stoppedByUser = true;
 				recorder.stop();
+			}
 			else {
 				cleanup();
 				status.textContent = `Could not start export: ${error.message}`;
