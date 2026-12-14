@@ -57,9 +57,6 @@ export function initVideoExport( { getAudioContext, getAudioNode, getAudioElemen
 
 	const cleanup = () => {
 		cancelAnimationFrame( animationFrame );
-		if ( audioNode && audioDestination ) {
-			try { audioNode.disconnect( audioDestination ); } catch( e ) {}
-		}
 		if ( outputStream )
 			outputStream.getTracks().forEach( track => track.stop() );
 		if ( activeAudio )
@@ -94,7 +91,7 @@ export function initVideoExport( { getAudioContext, getAudioNode, getAudioElemen
 	async function startRecording() {
 		const audioContext = getAudioContext();
 		const audioElement = getAudioElement();
-		const sourceNode = getAudioNode();
+		const captureAudio = audioElement && ( audioElement.captureStream || audioElement.mozCaptureStream );
 		const analyzer = getAnalyzerCanvas();
 		const overlay = getOverlayCanvas();
 
@@ -102,8 +99,8 @@ export function initVideoExport( { getAudioContext, getAudioNode, getAudioElemen
 			status.textContent = 'Load a track in the player before exporting.';
 			return;
 		}
-		if ( ! sourceNode ) {
-			status.textContent = 'Audio export is unavailable in this browser audio configuration.';
+		if ( ! captureAudio ) {
+			status.textContent = 'This browser cannot capture audio from the player element.';
 			return;
 		}
 		if ( ! analyzer || typeof analyzer.captureStream !== 'function' ) {
@@ -132,13 +129,11 @@ export function initVideoExport( { getAudioContext, getAudioNode, getAudioElemen
 
 		try {
 			await audioContext.resume();
-			audioDestination = audioContext.createMediaStreamDestination();
-			audioNode = sourceNode;
-			audioNode.connect( audioDestination );
-			outputStream = new MediaStream( [
-				...canvasStream.getVideoTracks(),
-				...audioDestination.stream.getAudioTracks()
-			] );
+			const mediaStream = captureAudio.call( audioElement );
+			const audioTracks = mediaStream.getAudioTracks();
+			if ( ! audioTracks.length )
+				throw new Error( 'The player did not provide an audio capture track.' );
+			outputStream = new MediaStream( [ ...canvasStream.getVideoTracks(), ...audioTracks ] );
 			chunks = [];
 			stoppedByUser = false;
 			activeAudio = audioElement;
